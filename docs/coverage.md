@@ -2,14 +2,18 @@
 
 The report includes first-party Python throughout the repository, including plugin scripts and the build generator. `dist/` is omitted because it contains generated copies of those sources; test files and local virtual environments are also omitted. No vendored runtime directory is excluded.
 
-CI keeps the existing test commands enforcing, then repeats the Python suite under pinned Coverage.py 7.16.1 as an advisory reporting step. Branch coverage and subprocess measurement are enabled. Unimported namespace-package files are included. Coverage is retained as a Cobertura XML artifact; publishing and new thresholds are not enabled yet. Shell and JavaScript execution is outside this Python report.
+CI runs the Python suite once under Coverage.py 7.16.1. The job fails if discovery finds no tests or any test fails.
 
-Local reproduction after installing test dependencies and Coverage.py:
+Unless the run is cancelled, CI combines coverage data and generates a Cobertura XML report even after test failures. It uploads `coverage.xml` as an artifact only if reporting succeeds and the run is still active. Reporting and upload failures are advisory.
+
+Coverage includes branches, subprocesses and unimported namespace-package files. It excludes shell and JavaScript execution. CI does not publish coverage externally or enforce a coverage threshold.
+
+To reproduce the run locally, install Coverage.py 7.16.1 and run these commands from the repository root.
 
 ```sh
-coverage run -m unittest discover -s tests/python
-coverage combine
-coverage xml
+bash tests/run-python.sh --coverage
+python3 -m coverage combine
+python3 -m coverage xml
 ```
 
 A missing report is a reporting failure, not evidence of complete coverage. Review measured file paths and baseline on CI before enforcing any threshold.
