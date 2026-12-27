@@ -168,8 +168,8 @@ verdict — a completed Codex verdict is reported directly and nothing else runs
   reads this push as reviewed.
 - `error` — the review could not run *and* could not be delegated. **Do not push.**
   Commit your work, return `blocked` with `blocked_on` naming the gate failure, and put
-  the gate's stderr in `notes`. Your fix is safe in the worktree and the orchestrator
-  can retry it.
+  the gate's stderr in `notes`. Your fix is safe in the worktree once it is committed:
+  `pr-workspace.sh` will not reuse or remove a worktree holding commits GitHub lacks.
 
 ### `error` is not yours to overrule
 

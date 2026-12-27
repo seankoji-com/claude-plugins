@@ -15,6 +15,7 @@
 #      state-file sharing)
 #   C. eval-safety: a path containing a space survives `eval "$(imps-paths.sh)"`
 #   D. imps-worktree.sh refuses to remove a worktree whose run is still live
+#      or that holds a commit no branch has
 #   E. concurrent imps-learnings-append.sh writers all land (no lost updates)
 #
 # Pure git + bash. No network, no LLM, no spend.
@@ -115,6 +116,20 @@ idle_out=$( (cd "$TMP/repo" && "$WT_SH" remove alpha) 2>&1 ); idle_rc=$?
 assert "remove-succeeds-when-idle" \
   "$([ "$idle_rc" -eq 0 ] && [ ! -d "$TMP/repo.imps/alpha" ] && echo 1 || echo 0)" \
   "rc=$idle_rc out=$idle_out"
+
+# A commit made on the detached HEAD is on no branch: removing the tree would lose it.
+git -C "$TMP/repo.imps/beta" -c user.email=t@example.com -c user.name=t \
+  commit -q --allow-empty -m 'finished work'
+beta_sha=$(git -C "$TMP/repo.imps/beta" rev-parse --short HEAD)
+lost_out=$( (cd "$TMP/repo" && "$WT_SH" remove beta) 2>&1 ); lost_rc=$?
+assert "remove-refuses-to-lose-a-commit" \
+  "$([ "$lost_rc" -ne 0 ] && [ -d "$TMP/repo.imps/beta" ] && [[ "$lost_out" == *"$beta_sha finished work"* ]] && echo 1 || echo 0)" \
+  "rc=$lost_rc out=$lost_out"
+git -C "$TMP/repo" branch keep-beta "$beta_sha"
+kept_out=$( (cd "$TMP/repo" && "$WT_SH" remove beta) 2>&1 ); kept_rc=$?
+assert "remove-succeeds-once-the-commit-has-a-branch" \
+  "$([ "$kept_rc" -eq 0 ] && [ ! -d "$TMP/repo.imps/beta" ] && echo 1 || echo 0)" \
+  "rc=$kept_rc out=$kept_out"
 
 # --- E: concurrent learnings appends do not lose updates -------------------
 # The user-scoped learnings file is the one mutable file concurrent runs truly share.

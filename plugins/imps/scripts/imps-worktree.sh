@@ -3,7 +3,8 @@
 #
 #   imps-worktree.sh new [name]     create a run worktree (name defaults to a random slug)
 #   imps-worktree.sh list           list run worktrees and whether each has a live run
-#   imps-worktree.sh remove <name>  remove a run worktree (refuses if a run is live)
+#   imps-worktree.sh remove <name>  remove a run worktree (refuses if a run is live, or if
+#                                   it holds changes or commits saved nowhere else)
 #
 # ---------------------------------------------------------------------------
 # Why this exists
@@ -156,7 +157,21 @@ cmd_remove() {
   Finish or abandon that run first — deleting its worktree now would strand it."
   fi
 
-  git worktree remove "$dest" || die "git worktree remove failed (use --force yourself if you are sure)"
+  # `new` starts on a detached HEAD, so a commit made there may be on no branch. Git only
+  # refuses for uncommitted files; it would drop such a commit without a word.
+  local only_here sha
+  only_here=$(git -C "$dest" --no-pager log --format='  %h %s' HEAD --not --branches --remotes --tags) ||
+    die "cannot tell whether $dest holds unsaved commits; nothing was removed"
+  if [ -n "$only_here" ]; then
+    sha=$(git -C "$dest" rev-parse --short HEAD)
+    die "these commits are on no branch and would be lost with $dest:
+$only_here
+  Nothing was removed. To keep them, name a branch and run remove again:
+      git branch <new-branch-name> $sha"
+  fi
+
+  git worktree remove "$dest" || die "git worktree remove failed. To delete it anyway, with everything in it:
+      git worktree remove --force '$dest'"
   printf 'Removed %s\n' "$dest"
 }
 
@@ -164,6 +179,6 @@ case "${1:-}" in
   new)    shift; cmd_new "$@" ;;
   list)   shift; cmd_list "$@" ;;
   remove) shift; cmd_remove "$@" ;;
-  -h|--help|'') sed -n '2,8p' "$0" ;;
+  -h|--help|'') sed -n '2,7p' "$0" ;;
   *) die "unknown command: $1 (expected new | list | remove)" ;;
 esac

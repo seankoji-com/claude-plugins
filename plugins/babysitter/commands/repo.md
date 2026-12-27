@@ -194,8 +194,13 @@ found` on plain coreutils; and finishing all setup before any dispatch leaves ev
 agent slot idle behind the slowest clone. Only the `pr-workspace.sh` calls need to be
 serial — separate worktrees cut from one clone are safe to work in concurrently.
 
-Exit 4 means a previous run left uncommitted changes in that worktree — report the path
-and skip that PR rather than resetting over the work.
+**Exit 4 means work there exists nowhere else**: uncommitted changes, or a finished fix
+that was never pushed (a failed review gate or push leaves exactly that). Skip that
+PR.
+
+On exit 4, relay the path and what the script listed, and ask whether to send it, keep it
+or throw it away. Never add `--discard`, reset the worktree or delete it without that
+answer.
 
 **Do not pass `isolation: "worktree"` to the Agent tool.** Even when this repository *is*
 the session's repository, that would isolate the session's own checkout rather than the
@@ -305,7 +310,7 @@ Each line is `<KIND> <repo>#<number> [detail] [url]`.
 | `REVIEW`, `COMMENT`, `THREADS` | re-fetch that PR's comments (Step 5) and re-dispatch |
 | `CHECKS-GREEN` | if this PR has been dispatched at least once this run and has no agent in flight, re-dispatch it so its agent can run the merge (contract step 5); an agent already in flight will see the green and merge itself — fold, don't stack. A PR still `clean` from Step 3 that never needed a dispatch is unaffected — report either way |
 | `DRAFT` | drop from the active roster; a draft is not ready |
-| `GONE` | `pr-workspace.sh --repo <owner/repo> --pr <n> --remove`, drop from the roster |
+| `GONE` | `pr-workspace.sh --repo <owner/repo> --pr <n> --remove`, drop from the roster. Exit 4 means unsent work is still there: report it and leave it (Step 4) |
 | `ERROR` | report it; the monitor is still polling |
 | `END` | the watch stopped — go to Step 9 |
 
