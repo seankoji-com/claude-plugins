@@ -36,14 +36,22 @@ class KeepsWorkTest(unittest.TestCase):
         (tools / 'gh').chmod(0o755)
         (tools / 'git').write_text(
             f'#!{sys.executable}\n'
-            'import os, sys\n'
+            'import os, subprocess, sys\n'
             'args = sys.argv[1:]\n'
+            'pushed = "push" in args and "origin" in args\n'
             'if {"clone", "fetch", "push"} & set(args):\n'
             ' if os.environ.get("OFFLINE"): sys.exit(128)\n'
             f' args = [{str(self.remote)!r} if a in ("origin", {URL!r}) else a for a in args]\n'
             ' if "fetch" in args and not any("refs/pull/" in a for a in args):\n'
             '  args.append("+refs/heads/*:refs/remotes/origin/*")\n'
-            f'os.execv({shutil.which("git")!r}, ["git", *args])\n')
+            f'result = subprocess.call([{shutil.which("git")!r}, *args])\n'
+            # Pushing to a named remote also moves its tracking branch. The path swapped in
+            # above has no name, so do that part here.
+            'if pushed and result == 0:\n'
+            ' at = args.index("push")\n'
+            f' subprocess.check_call([{shutil.which("git")!r}, *args[:at], "fetch", "-q",'
+            f' {str(self.remote)!r}, "+refs/heads/*:refs/remotes/origin/*"])\n'
+            'sys.exit(result)\n')
         (tools / 'git').chmod(0o755)
         self.git(self.root, 'init', '-q', '--bare', '--initial-branch=master', str(self.remote))
         self.seed = self.root / 'seed'
@@ -120,7 +128,7 @@ class KeepsWorkTest(unittest.TestCase):
             self.assertIn('?? note.txt', message)
             self.assertIn('finished fix', message)
             self.assertIn('1 uncommitted change(s) and 1 commit(s)', message)
-            self.assertIn(f"'{SCRIPT}' --repo test/repo --pr 1", message)
+            self.assertIn(f'{SCRIPT} --repo test/repo --pr 1', message)
 
     def test_unreadable_or_foreign_folder_is_left_alone(self):
         (self.worktree / '.git').unlink()
@@ -165,6 +173,44 @@ class KeepsWorkTest(unittest.TestCase):
                 self.git(self.clone, 'fetch', '-q', '--prune', 'origin')
                 self.run_script('--remove', code=0)
                 self.assertFalse(self.worktree.exists())
+
+    def test_sent_fix_the_author_later_dropped_does_not_block(self):
+        """The author rewrote the branch: the fix reached GitHub, and dropping it was their call."""
+        for step in ('--branch', '--remove'):
+            self.commit(self.worktree, f'sent fix before {step}')
+            self.git(self.worktree, 'push', '-q', 'origin', 'HEAD:refs/heads/feature')
+            self.commit(self.seed, f'author went another way before {step}')
+            self.publish()
+            self.git(self.clone, 'fetch', '-q', '--prune', 'origin')
+            self.run_script(*(['--branch', 'feature'] if step == '--branch' else ['--remove']), code=0)
+        self.assertFalse(self.worktree.exists())
+
+    def test_unsent_fix_on_top_of_a_dropped_one_still_survives(self):
+        self.commit(self.worktree, 'sent fix')
+        self.git(self.worktree, 'push', '-q', 'origin', 'HEAD:refs/heads/feature')
+        self.publish()
+        fix = self.commit(self.worktree, 'unsent fix')
+        message = self.run_script('--branch', 'feature', code=4)[1]
+        self.assertIn('1 commit(s) that could not be found on GitHub', message)
+        self.assertEqual(self.head(), fix)
+
+    def test_worktree_from_before_start_was_recorded(self):
+        """Older versions left no start ref; an author force-push must still not block."""
+        self.git(self.clone, 'update-ref', '-d', 'refs/babysitter/pr-1/start')
+        self.commit(self.seed, 'more author work')
+        self.publish()
+        self.run_script('--branch', 'feature', code=0)
+        self.git(self.clone, 'update-ref', '-d', 'refs/babysitter/pr-1/start')
+        self.git(self.seed, 'reset', '-q', '--hard', 'HEAD~1')
+        self.commit(self.seed, 'rewritten')
+        self.publish()
+        self.run_script('--branch', 'feature', code=0)
+
+    def test_messages_never_print_an_unquoted_branch_or_path(self):
+        hostile = 'x;touch${IFS}PWNED'
+        self.git(self.seed, 'push', '-q', str(self.remote), f'HEAD:refs/heads/{hostile}')
+        self.commit(self.worktree, 'finished fix')
+        self.assertNotIn(hostile, self.run_script('--branch', hostile, code=4)[1])
 
     def test_squash_merged_pr_with_deleted_branch_can_be_removed(self):
         fix = self.commit(self.worktree, 'sent fix')

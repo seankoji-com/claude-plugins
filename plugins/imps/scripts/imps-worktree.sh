@@ -159,19 +159,24 @@ cmd_remove() {
 
   # `new` starts on a detached HEAD, so a commit made there may be on no branch. Git only
   # refuses for uncommitted files; it would drop such a commit without a word.
-  local only_here sha
+  local only_here sha git_dir
+  git_dir=$(git -C "$dest" rev-parse --absolute-git-dir) || die "cannot read $dest; nothing was removed"
+  # Mid-rebase, HEAD is not where the work is: the commits still to replay are on no ref.
+  if [ -d "$git_dir/rebase-merge" ] || [ -d "$git_dir/rebase-apply" ]; then
+    die "a rebase is unfinished in $dest; finish or abort it first. Nothing was removed."
+  fi
   only_here=$(git -C "$dest" --no-pager log --format='  %h %s' HEAD --not --branches --remotes --tags) ||
     die "cannot tell whether $dest holds unsaved commits; nothing was removed"
   if [ -n "$only_here" ]; then
     sha=$(git -C "$dest" rev-parse --short HEAD)
     die "these commits are on no branch and would be lost with $dest:
 $only_here
-  Nothing was removed. To keep them, name a branch and run remove again:
-      git branch <new-branch-name> $sha"
+  Nothing was removed. To keep them on a branch, run this and then remove again:
+      git branch $(printf '%q' "saved-$name") $sha"
   fi
 
   git worktree remove "$dest" || die "git worktree remove failed. To delete it anyway, with everything in it:
-      git worktree remove --force '$dest'"
+      git worktree remove --force $(printf '%q' "$dest")"
   printf 'Removed %s\n' "$dest"
 }
 

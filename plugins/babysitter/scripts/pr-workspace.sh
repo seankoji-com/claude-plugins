@@ -174,14 +174,19 @@ keep_work() {
   self="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
   [ "$REMOVE" = "1" ] || echo "$WORKTREE"
   note "${reason}; nothing was deleted"
-  note "to delete all of it for good, once the user agrees: '${self}' --repo ${REPO} --pr ${PR_NUMBER} --root '${ROOT}' --remove --discard"
+  note "to delete all of it for good, once the user agrees: $(printf '%q --repo %q --pr %q --root %q' \
+    "$self" "$REPO" "$PR_NUMBER" "$ROOT") --remove --discard"
   exit 4
 }
 
-# Runs git log or git rev-list over commits reachable from ${tips[@]} that are neither on
-# GitHub now nor where this script last left the worktree.
+# Runs git log or git rev-list over commits reachable from ${tips[@]} that GitHub has not
+# had, as far as this clone knows. The reflogs of the remote-tracking branches cover a fix
+# that was pushed and that the author has since rewritten or dropped: that was their call,
+# and offering to send it again would undo it.
 unsent() {
-  git -C "$CLONE" --no-pager "$@" "${tips[@]}" --not --remotes=origin --glob="${PR_REFS}/*"
+  { git -C "$CLONE" log --walk-reflogs --remotes=origin --format='^%H' 2>/dev/null || true; } |
+    git -C "$CLONE" --no-pager "$@" --ignore-missing --stdin "${tips[@]}" \
+      --not --remotes=origin --glob="${PR_REFS}/*"
 }
 
 # A merged PR's branch is usually deleted, and a squash merge leaves its commits on no
@@ -201,7 +206,7 @@ refuse_to_lose_work() {
   local changes='' head commits='' count found=''
   local -a tips=()
   if [ -e "$WORKTREE/.git" ]; then
-    changes=$(git -C "$WORKTREE" status --porcelain --untracked-files=normal 2>/dev/null) ||
+    changes=$(git -C "$WORKTREE" status --porcelain --untracked-files=normal --ignore-submodules=none 2>/dev/null) ||
       keep_work "cannot read the state of ${WORKTREE}, so it may hold unsaved work"
     head=$(git -C "$WORKTREE" rev-parse --verify --quiet HEAD) ||
       keep_work "cannot read the current commit of ${WORKTREE}, so it may hold unsaved work"
@@ -233,7 +238,7 @@ refuse_to_lose_work() {
     found="${found:+${found} and }${count} commit(s) that could not be found on GitHub"
     note "commits not found on GitHub (newest first, at most 5 shown):"
     unsent log --max-count=5 --format='  %h %s' >&2 || true
-    note "to send them once reviewed: git -C '${CLONE}' push origin ${tips[0]}:refs/heads/${BRANCH:-<branch-name>}"
+    note "to keep them, leave the worktree alone or push the commit you want, by its hash, once reviewed"
   fi
   [ -z "$found" ] || keep_work "${WORKTREE} (branch ${LOCAL_BRANCH}) has ${found}"
 }

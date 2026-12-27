@@ -278,6 +278,12 @@ On exit 4, relay the path and what the script listed, and ask whether to send it
 or throw it away. Never add `--discard`, reset the worktree or delete it without that
 answer.
 
+To send it, check in the worktree that no merge or rebase is unfinished and that
+`git log` shows the listed commits on `HEAD`. Commit any loose files, run
+`${CLAUDE_PLUGIN_ROOT}/scripts/ocr-gate.sh --base <base_ref>` there, then
+`git -C <worktree> push origin HEAD:<head_ref>`. If GitHub rejects the push, merge
+`origin/<head_ref>` in and run the gate again; never force it.
+
 **Do not pass `isolation: "worktree"` to the Agent tool.** That would create a worktree
 of the repository this session was launched in, which is the wrong repository for every
 PR but at most one. The isolation comes from the path above.

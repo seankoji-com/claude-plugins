@@ -125,7 +125,15 @@ lost_out=$( (cd "$TMP/repo" && "$WT_SH" remove beta) 2>&1 ); lost_rc=$?
 assert "remove-refuses-to-lose-a-commit" \
   "$([ "$lost_rc" -ne 0 ] && [ -d "$TMP/repo.imps/beta" ] && [[ "$lost_out" == *"$beta_sha finished work"* ]] && echo 1 || echo 0)" \
   "rc=$lost_rc out=$lost_out"
-git -C "$TMP/repo" branch keep-beta "$beta_sha"
+assert "remove-prints-a-branch-command-that-works" \
+  "$([[ "$lost_out" == *"git branch saved-beta $beta_sha"* ]] && git -C "$TMP/repo" branch saved-beta "$beta_sha" && echo 1 || echo 0)" \
+  "out=$lost_out"
+mkdir "$(git -C "$TMP/repo.imps/beta" rev-parse --absolute-git-dir)/rebase-merge"
+rebase_out=$( (cd "$TMP/repo" && "$WT_SH" remove beta) 2>&1 ); rebase_rc=$?
+assert "remove-refuses-during-a-rebase" \
+  "$([ "$rebase_rc" -ne 0 ] && [ -d "$TMP/repo.imps/beta" ] && [[ "$rebase_out" == *"rebase is unfinished"* ]] && echo 1 || echo 0)" \
+  "rc=$rebase_rc out=$rebase_out"
+rmdir "$(git -C "$TMP/repo.imps/beta" rev-parse --absolute-git-dir)/rebase-merge"
 kept_out=$( (cd "$TMP/repo" && "$WT_SH" remove beta) 2>&1 ); kept_rc=$?
 assert "remove-succeeds-once-the-commit-has-a-branch" \
   "$([ "$kept_rc" -eq 0 ] && [ ! -d "$TMP/repo.imps/beta" ] && echo 1 || echo 0)" \
