@@ -149,12 +149,14 @@ On exit 4, relay the path and what the script listed, and ask whether to send it
 or throw it away. Never add `--discard`, reset the worktree or delete it without that
 answer.
 
-To send it, commit any loose files, then run `git fetch origin <head_ref>` and
-`git log origin/<head_ref>..HEAD` in the worktree. Go on only if that lists exactly the
-commits the user agreed to: run `${CLAUDE_PLUGIN_ROOT}/scripts/ocr-gate.sh --base
-<base_ref>` there, then `git -C <worktree> push origin HEAD:<head_ref>`. If it lists
-anything else, or GitHub rejects the push, the author has rewritten the branch. Stop and
-say so: merging or forcing would bring back commits they removed.
+To send it, work in the worktree, and stop and report instead if any step does not hold:
+
+1. `git status` shows no unfinished merge or rebase. Then commit any loose files.
+2. `git fetch origin`, then `git log HEAD --not origin/<head_ref> origin/<base_ref>` lists
+   exactly the commits the user agreed to. An extra one may be a commit the author removed.
+3. `${CLAUDE_PLUGIN_ROOT}/scripts/ocr-gate.sh --base <base_ref>` passes.
+4. `git push origin HEAD:<head_ref>` is accepted. If GitHub rejects it, the branch has
+   changed: report the exact error. Do not merge or force to get past it.
 
 **Do not pass `isolation: "worktree"` to the Agent tool** — that isolates the repository
 this session was launched in, which is not necessarily this PR's repository.

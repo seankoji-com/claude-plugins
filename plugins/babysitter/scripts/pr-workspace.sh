@@ -220,7 +220,7 @@ refuse_to_lose_work() {
       keep_work "cannot read the state of ${WORKTREE}, so it may hold unsaved work"
     # A paused rebase keeps commits and stashed edits where neither check below looks.
     if [ -d "$git_dir/rebase-merge" ] || [ -d "$git_dir/rebase-apply" ]; then
-      keep_work "a rebase is unfinished in ${WORKTREE}"
+      found="an unfinished rebase"
     fi
   elif [ -e "$WORKTREE" ] && ! rmdir "$WORKTREE" 2>/dev/null; then
     keep_work "${WORKTREE} is not a Git worktree but is not empty either"
@@ -240,7 +240,7 @@ refuse_to_lose_work() {
 
   if [ -n "$changes" ]; then
     count=$(printf '%s\n' "$changes" | wc -l | tr -d ' ')
-    found="${count} uncommitted change(s)"
+    found="${found:+${found} and }${count} uncommitted change(s)"
     note "uncommitted changes (at most 5 shown):"
     printf '%s\n' "$changes" | sed -n 's/^/  /; 1,5p' >&2
   fi

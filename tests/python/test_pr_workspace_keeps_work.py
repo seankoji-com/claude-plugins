@@ -225,7 +225,11 @@ class KeepsWorkTest(unittest.TestCase):
         git_dir = Path(self.git(self.worktree, 'rev-parse', '--absolute-git-dir'))
         (git_dir / 'rebase-merge').mkdir()
         for args in (('--branch', 'feature'), ('--remove',)):
-            self.assertIn('rebase is unfinished', self.run_script(*args, code=4)[1])
+            self.assertIn('has an unfinished rebase; nothing', self.run_script(*args, code=4)[1])
+        (self.worktree / 'note.txt').write_text('mine')
+        message = self.run_script('--remove', code=4)[1]
+        self.assertIn('an unfinished rebase and 1 uncommitted change(s)', message)
+        self.assertIn('?? note.txt', message)
         self.assertTrue(self.worktree.exists())
 
     def test_messages_never_print_an_unquoted_branch_or_path(self):
