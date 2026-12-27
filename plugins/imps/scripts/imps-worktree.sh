@@ -157,26 +157,37 @@ cmd_remove() {
   Finish or abandon that run first — deleting its worktree now would strand it."
   fi
 
-  # `new` starts on a detached HEAD, so a commit made there may be on no branch. Git only
-  # refuses for uncommitted files; it would drop such a commit without a word.
-  local only_here sha git_dir
+  # `new` starts on a detached HEAD, so a commit made there may be on no branch. Git drops
+  # such a commit without a word, and untracked files too if the user's config hides them.
+  # Files and commits are reported together so neither is deleted unseen.
+  local only_here sha git_dir changes found=''
   git_dir=$(git -C "$dest" rev-parse --absolute-git-dir) || die "cannot read $dest; nothing was removed"
   # Mid-rebase, HEAD is not where the work is: the commits still to replay are on no ref.
   if [ -d "$git_dir/rebase-merge" ] || [ -d "$git_dir/rebase-apply" ]; then
     die "a rebase is unfinished in $dest; finish or abort it first. Nothing was removed."
   fi
+  changes=$(git -C "$dest" status --porcelain --untracked-files=normal --ignore-submodules=none) ||
+    die "cannot tell whether $dest holds uncommitted changes; nothing was removed"
   only_here=$(git -C "$dest" --no-pager log --format='  %h %s' HEAD --not --branches --remotes --tags) ||
     die "cannot tell whether $dest holds unsaved commits; nothing was removed"
+  if [ -n "$changes" ]; then
+    found="  uncommitted changes (commit or move them):
+$changes
+"
+  fi
   if [ -n "$only_here" ]; then
     sha=$(git -C "$dest" rev-parse --short HEAD)
-    die "these commits are on no branch and would be lost with $dest:
+    found="$found  commits on no branch (this keeps them: git branch $(printf '%q' "saved-$name") $sha):
 $only_here
-  Nothing was removed. To keep them on a branch, run this and then remove again:
-      git branch $(printf '%q' "saved-$name") $sha"
+"
+  fi
+  if [ -n "$found" ]; then
+    die "removing $dest would lose work, so nothing was removed.
+$found  Then run remove again. To delete all of it for good instead:
+      git worktree remove --force $(printf '%q' "$dest")"
   fi
 
-  git worktree remove "$dest" || die "git worktree remove failed. To delete it anyway, with everything in it:
-      git worktree remove --force $(printf '%q' "$dest")"
+  git worktree remove "$dest" || die "git worktree remove failed (see above)"
   printf 'Removed %s\n' "$dest"
 }
 

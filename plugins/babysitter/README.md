@@ -224,7 +224,8 @@ reset over or removed. The script exits 4, lists the files and commits and says 
 that pull request is skipped until you send the work or drop it. Worktrees are kept after
 a run as a warm cache, and removed with `pr-workspace.sh --repo <r> --pr <n> --remove`.
 Add `--discard` to delete unsent work too. That cannot be undone. Files Git ignores are
-not counted as work, so keep nothing you need in them.
+not counted as work, so keep nothing you need in them. It can also stop on a fix GitHub
+once had, if the author rewrote the pull request and its branch has since been deleted.
 
 Override the root with `BABYSITTER_HOME`.
 

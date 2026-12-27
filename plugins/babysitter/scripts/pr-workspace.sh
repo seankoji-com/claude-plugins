@@ -182,9 +182,14 @@ keep_work() {
 # Runs git log or git rev-list over commits reachable from ${tips[@]} that GitHub has not
 # had, as far as this clone knows. The reflogs of the remote-tracking branches cover a fix
 # that was pushed and that the author has since rewritten or dropped: that was their call,
-# and offering to send it again would undo it.
+# and offering to send it again would undo it. A clone writes no such entry for the commit
+# it started from, so the local branch's own "created from origin" entries fill that gap.
 unsent() {
-  { git -C "$CLONE" log --walk-reflogs --remotes=origin --format='^%H' 2>/dev/null || true; } |
+  {
+    git -C "$CLONE" log --walk-reflogs --remotes=origin --format='^%H' 2>/dev/null || true
+    git -C "$CLONE" log --walk-reflogs --format='%H %gs' "refs/heads/${LOCAL_BRANCH}" -- 2>/dev/null |
+      sed -n -E 's/^([0-9a-f]+) branch: (Created from|Reset to) origin\/.*/^\1/p' || true
+  } |
     git -C "$CLONE" --no-pager "$@" --ignore-missing --stdin "${tips[@]}" \
       --not --remotes=origin --glob="${PR_REFS}/*"
 }
@@ -203,7 +208,7 @@ fetch_pr_head() {
 # Anything that cannot be read counts as work. Files and commits are reported together:
 # naming only one of them would invite a --discard that deletes the other unseen.
 refuse_to_lose_work() {
-  local changes='' head commits='' count found=''
+  local changes='' head git_dir commits='' count found=''
   local -a tips=()
   if [ -e "$WORKTREE/.git" ]; then
     changes=$(git -C "$WORKTREE" status --porcelain --untracked-files=normal --ignore-submodules=none 2>/dev/null) ||
@@ -211,6 +216,12 @@ refuse_to_lose_work() {
     head=$(git -C "$WORKTREE" rev-parse --verify --quiet HEAD) ||
       keep_work "cannot read the current commit of ${WORKTREE}, so it may hold unsaved work"
     tips+=("$head")
+    git_dir=$(git -C "$WORKTREE" rev-parse --absolute-git-dir) ||
+      keep_work "cannot read the state of ${WORKTREE}, so it may hold unsaved work"
+    # A paused rebase keeps commits and stashed edits where neither check below looks.
+    if [ -d "$git_dir/rebase-merge" ] || [ -d "$git_dir/rebase-apply" ]; then
+      keep_work "a rebase is unfinished in ${WORKTREE}"
+    fi
   elif [ -e "$WORKTREE" ] && ! rmdir "$WORKTREE" 2>/dev/null; then
     keep_work "${WORKTREE} is not a Git worktree but is not empty either"
   fi

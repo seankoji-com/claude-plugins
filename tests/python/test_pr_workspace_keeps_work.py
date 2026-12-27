@@ -39,6 +39,7 @@ class KeepsWorkTest(unittest.TestCase):
             'import os, subprocess, sys\n'
             'args = sys.argv[1:]\n'
             'pushed = "push" in args and "origin" in args\n'
+            'if os.environ.get("BREAK_REV_LIST") and "rev-list" in args: sys.exit(128)\n'
             'if {"clone", "fetch", "push"} & set(args):\n'
             ' if os.environ.get("OFFLINE"): sys.exit(128)\n'
             f' args = [{str(self.remote)!r} if a in ("origin", {URL!r}) else a for a in args]\n'
@@ -196,15 +197,36 @@ class KeepsWorkTest(unittest.TestCase):
 
     def test_worktree_from_before_start_was_recorded(self):
         """Older versions left no start ref; an author force-push must still not block."""
-        self.git(self.clone, 'update-ref', '-d', 'refs/babysitter/pr-1/start')
-        self.commit(self.seed, 'more author work')
-        self.publish()
-        self.run_script('--branch', 'feature', code=0)
-        self.git(self.clone, 'update-ref', '-d', 'refs/babysitter/pr-1/start')
-        self.git(self.seed, 'reset', '-q', '--hard', 'HEAD~1')
-        self.commit(self.seed, 'rewritten')
-        self.publish()
-        self.run_script('--branch', 'feature', code=0)
+        for message in ('rewritten', 'rewritten again'):
+            self.git(self.clone, 'update-ref', '-d', 'refs/babysitter/pr-1/start')
+            self.git(self.seed, 'reset', '-q', '--hard', 'HEAD~1')
+            self.commit(self.seed, message)
+            self.publish()
+            self.run_script('--branch', 'feature', code=0)
+
+    def test_work_is_kept_when_git_cannot_answer(self):
+        self.env['BREAK_REV_LIST'] = '1'
+        self.run_script('--remove', code=4)
+        self.assertTrue(self.worktree.exists())
+
+    def test_hidden_submodule_change_survives(self):
+        module = self.worktree / 'module'
+        self.git(self.worktree, 'init', '-q', 'module')
+        self.commit(module, 'module')
+        self.git(self.worktree, 'add', 'module')
+        self.commit(self.worktree, 'add module')
+        self.git(self.worktree, 'push', '-q', 'origin', 'HEAD:refs/heads/feature')
+        self.git(self.root, 'config', '--global', 'diff.ignoreSubmodules', 'all')
+        (module / 'note.txt').write_text('mine')
+        self.run_script('--remove', code=4)
+        self.assertEqual((module / 'note.txt').read_text(), 'mine')
+
+    def test_paused_rebase_is_left_alone(self):
+        git_dir = Path(self.git(self.worktree, 'rev-parse', '--absolute-git-dir'))
+        (git_dir / 'rebase-merge').mkdir()
+        for args in (('--branch', 'feature'), ('--remove',)):
+            self.assertIn('rebase is unfinished', self.run_script(*args, code=4)[1])
+        self.assertTrue(self.worktree.exists())
 
     def test_messages_never_print_an_unquoted_branch_or_path(self):
         hostile = 'x;touch${IFS}PWNED'
