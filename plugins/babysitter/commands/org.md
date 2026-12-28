@@ -270,8 +270,22 @@ coreutils — `cat`, `wc` — while `$PATH` still printed intact, which looks li
 subprocess limit rather than anything wrong with the script. Sequential separate calls
 were reliable every time. It is chattier; take the chattiness.
 
-Exit 4 means a previous run left uncommitted changes in that worktree — do not dispatch
-for it; report the path and let the user look.
+**Exit 4 means work there exists nowhere else**: uncommitted changes, or a finished fix
+that was never pushed (a failed review gate or push leaves exactly that). Do not
+dispatch for it.
+
+On exit 4, relay the path and what the script listed, and ask whether to send it, keep it
+or throw it away. Never add `--discard`, reset the worktree or delete it without that
+answer.
+
+To send it, work in the worktree, and stop and report instead if any step does not hold:
+
+1. `git status` shows no unfinished merge or rebase. Then commit any loose files.
+2. `git fetch origin`, then `git log HEAD --not origin/<head_ref> origin/<base_ref>` lists
+   exactly the commits the user agreed to. An extra one may be a commit the author removed.
+3. `${CLAUDE_PLUGIN_ROOT}/scripts/ocr-gate.sh --base <base_ref>` passes.
+4. `git push origin HEAD:<head_ref>` is accepted. If GitHub rejects it, the branch has
+   changed: report the exact error. Do not merge or force to get past it.
 
 **Do not pass `isolation: "worktree"` to the Agent tool.** That would create a worktree
 of the repository this session was launched in, which is the wrong repository for every
@@ -419,7 +433,7 @@ Each line is `<KIND> <repo>#<number> [detail] [url]`.
 | `REVIEW`, `COMMENT`, `THREADS` | re-fetch that PR's comments (Step 5's filter) and re-dispatch |
 | `CHECKS-GREEN` | if this PR has been dispatched at least once this run and has no agent in flight, re-dispatch it so its agent can run the merge (contract step 5); an agent already in flight will see the green and merge itself — fold, don't stack. A PR still `clean` from Step 3 that never needed a dispatch is unaffected — report either way |
 | `DRAFT` | drop from the active roster; a draft is not ready |
-| `GONE` | `pr-workspace.sh --repo <repo> --pr <n> --remove`, drop from the roster |
+| `GONE` | `pr-workspace.sh --repo <repo> --pr <n> --remove`, drop from the roster. Exit 4 means unsent work is still there: report it and leave it (Step 4) |
 | `ERROR` | report it; the monitor is still polling |
 | `END` | the watch has stopped — go to Step 9 |
 

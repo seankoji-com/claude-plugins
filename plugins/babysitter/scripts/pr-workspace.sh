@@ -16,7 +16,12 @@
 #
 # Usage:
 #   pr-workspace.sh --repo <owner/name> --pr <N> --branch <head-ref> [--root <dir>]
-#   pr-workspace.sh --repo <owner/name> --pr <N> --remove [--root <dir>]
+#   pr-workspace.sh --repo <owner/name> --pr <N> --remove [--discard] [--root <dir>]
+#
+# Neither form throws away work that exists only here: uncommitted changes, or commits
+# that never reached GitHub, stop it with exit 4. --discard is the one way past that. It
+# deletes the work for good, so pass it only when the user has said to. Files Git ignores
+# (build output, local settings) are not counted as work and go with the worktree.
 #
 # On success the worktree path is the only thing written to stdout; progress goes to
 # stderr. Callers can therefore do: WT="$(pr-workspace.sh ...)"
@@ -25,7 +30,7 @@
 #   0 — worktree ready (path on stdout), or removed
 #   2 — precondition failed (bad arguments, missing git/gh)
 #   3 — clone, fetch, or worktree creation failed
-#   4 — the worktree exists and has uncommitted changes; left untouched
+#   4 — the worktree holds uncommitted changes or unsent commits; left untouched
 
 set -euo pipefail
 
@@ -40,6 +45,7 @@ REPO=""
 PR_NUMBER=""
 BRANCH=""
 REMOVE=0
+DISCARD=0
 # Left empty rather than defaulted to "${HOME}/..." directly: under `set -u` an unset
 # HOME aborts with a raw "unbound variable", and defaulting HOME to "" would silently
 # produce the absolute-looking /.claude/babysitter. Empty here, validated below.
@@ -114,6 +120,10 @@ while [ $# -gt 0 ]; do
     REMOVE=1
     shift
     ;;
+  --discard)
+    DISCARD=1
+    shift
+    ;;
   -h | --help)
     usage
     exit 0
@@ -149,12 +159,111 @@ NAME="${REPO##*/}"
 SLUG="${OWNER}__${NAME}"
 CLONE="${ROOT}/repos/${SLUG}"
 WORKTREE="${ROOT}/worktrees/${SLUG}__pr-${PR_NUMBER}"
+LOCAL_BRANCH="babysitter/pr-${PR_NUMBER}"
+# Private to this clone. `start` is where this script last pointed the worktree, `head`
+# is the PR head as GitHub records it. Both mark commits that are not ours to lose.
+PR_REFS="refs/babysitter/pr-${PR_NUMBER}"
+
+[ "$DISCARD" = "0" ] || [ "$REMOVE" = "1" ] || die "--discard only works with --remove"
+
+# ---- never discard work ------------------------------------------------------
+# Says what would be lost, then stops. The path goes to stdout as on success, so a
+# caller preparing a worktree can still find it.
+keep_work() {
+  local reason="$1" self
+  self="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
+  [ "$REMOVE" = "1" ] || echo "$WORKTREE"
+  note "${reason}; nothing was deleted"
+  note "to delete all of it for good, once the user agrees: $(printf '%q --repo %q --pr %q --root %q' \
+    "$self" "$REPO" "$PR_NUMBER" "$ROOT") --remove --discard"
+  exit 4
+}
+
+# Runs git log or git rev-list over commits reachable from ${tips[@]} that GitHub has not
+# had, as far as this clone knows. The reflogs of the remote-tracking branches cover a fix
+# that was pushed and that the author has since rewritten or dropped: that was their call,
+# and offering to send it again would undo it. A clone writes no such entry for the commit
+# it started from, so the local branch's own "created from origin" entries fill that gap.
+unsent() {
+  {
+    git -C "$CLONE" log --walk-reflogs --remotes=origin --format='^%H' 2>/dev/null || true
+    git -C "$CLONE" log --walk-reflogs --format='%H %gs' "refs/heads/${LOCAL_BRANCH}" -- 2>/dev/null |
+      sed -n -E 's/^([0-9a-f]+) branch: (Created from|Reset to) origin\/.*/^\1/p' || true
+  } |
+    git -C "$CLONE" --no-pager "$@" --ignore-missing --stdin "${tips[@]}" \
+      --not --remotes=origin --glob="${PR_REFS}/*"
+}
+
+# A merged PR's branch is usually deleted, and a squash merge leaves its commits on no
+# branch at all, but GitHub keeps refs/pull/<N>/head. Ask for it before calling a commit
+# unsent. Best effort: when it cannot be read, the work is kept.
+fetch_pr_head() {
+  local url="https://github.com/${REPO}.git"
+  [ "$(git -C "$CLONE" ls-remote --get-url "$url" 2>/dev/null)" = "$url" ] || return 0
+  git -C "$CLONE" fetch --quiet "$url" \
+    "+refs/pull/${PR_NUMBER}/head:${PR_REFS}/head" >/dev/null 2>&1 || true
+}
+
+# Exits 4 unless everything in the worktree, and on its local branch, is on GitHub.
+# Anything that cannot be read counts as work. Files and commits are reported together:
+# naming only one of them would invite a --discard that deletes the other unseen.
+refuse_to_lose_work() {
+  local changes='' head git_dir commits='' count found=''
+  local -a tips=()
+  if [ -e "$WORKTREE/.git" ]; then
+    changes=$(git -C "$WORKTREE" status --porcelain --untracked-files=normal --ignore-submodules=none 2>/dev/null) ||
+      keep_work "cannot read the state of ${WORKTREE}, so it may hold unsaved work"
+    head=$(git -C "$WORKTREE" rev-parse --verify --quiet HEAD) ||
+      keep_work "cannot read the current commit of ${WORKTREE}, so it may hold unsaved work"
+    tips+=("$head")
+    git_dir=$(git -C "$WORKTREE" rev-parse --absolute-git-dir) ||
+      keep_work "cannot read the state of ${WORKTREE}, so it may hold unsaved work"
+    # A paused rebase keeps commits and stashed edits where neither check below looks.
+    if [ -d "$git_dir/rebase-merge" ] || [ -d "$git_dir/rebase-apply" ]; then
+      found="an unfinished rebase"
+    fi
+  elif [ -e "$WORKTREE" ] && ! rmdir "$WORKTREE" 2>/dev/null; then
+    keep_work "${WORKTREE} is not a Git worktree but is not empty either"
+  fi
+  if git -C "$CLONE" show-ref --verify --quiet "refs/heads/${LOCAL_BRANCH}"; then
+    tips+=("refs/heads/${LOCAL_BRANCH}")
+  fi
+  if [ "${#tips[@]}" -gt 0 ]; then
+    commits=$(unsent rev-list) ||
+      keep_work "cannot tell which commits in ${WORKTREE} were sent to GitHub"
+    if [ -n "$commits" ]; then
+      fetch_pr_head
+      commits=$(unsent rev-list) ||
+        keep_work "cannot tell which commits in ${WORKTREE} were sent to GitHub"
+    fi
+  fi
+
+  if [ -n "$changes" ]; then
+    count=$(printf '%s\n' "$changes" | wc -l | tr -d ' ')
+    found="${found:+${found} and }${count} uncommitted change(s)"
+    note "uncommitted changes (at most 5 shown):"
+    printf '%s\n' "$changes" | sed -n 's/^/  /; 1,5p' >&2
+  fi
+  if [ -n "$commits" ]; then
+    count=$(printf '%s\n' "$commits" | wc -l | tr -d ' ')
+    found="${found:+${found} and }${count} commit(s) that could not be found on GitHub"
+    note "commits not found on GitHub (newest first, at most 5 shown):"
+    unsent log --max-count=5 --format='  %h %s' >&2 || true
+    note "to keep them, leave the worktree alone or push the commit you want, by its hash, once reviewed"
+  fi
+  [ -z "$found" ] || keep_work "${WORKTREE} (branch ${LOCAL_BRANCH}) has ${found}"
+}
 
 if [ "$REMOVE" = "1" ]; then
-  if [ -d "$CLONE/.git" ] && [ -e "$WORKTREE" ]; then
+  # The branch can outlive its folder, and can hold the only copy of a fix.
+  if [ -e "$WORKTREE" ] ||
+    git -C "$CLONE" show-ref --verify --quiet "refs/heads/${LOCAL_BRANCH}" 2>/dev/null; then
+    [ "$DISCARD" = "1" ] || refuse_to_lose_work
     git -C "$CLONE" worktree remove --force "$WORKTREE" 2>/dev/null ||
       rm -rf "$WORKTREE"
-    git -C "$CLONE" branch -D "babysitter/pr-${PR_NUMBER}" >/dev/null 2>&1 || true
+    git -C "$CLONE" branch -D "$LOCAL_BRANCH" >/dev/null 2>&1 || true
+    git -C "$CLONE" update-ref -d "${PR_REFS}/start" >/dev/null 2>&1 || true
+    git -C "$CLONE" update-ref -d "${PR_REFS}/head" >/dev/null 2>&1 || true
     note "removed ${WORKTREE}"
   else
     note "nothing to remove at ${WORKTREE}"
@@ -367,7 +476,6 @@ git -C "$CLONE" rev-parse --verify --quiet "refs/remotes/origin/${BRANCH}" >/dev
   die "origin/${BRANCH} does not exist in ${REPO} — was the PR branch deleted?" 3
 
 # ---- worktree ----------------------------------------------------------------
-LOCAL_BRANCH="babysitter/pr-${PR_NUMBER}"
 # Keep push selection predictable too; a stale branch pushRemote overrides
 # remote.pushDefault. Explicit origin HEAD:<head> remains the supported push.
 git -C "$CLONE" config --local "branch.${LOCAL_BRANCH}.pushRemote" origin ||
@@ -384,18 +492,16 @@ verify_worktree_policy() {
 if [ -d "$WORKTREE/.git" ] || [ -f "$WORKTREE/.git" ]; then
   # Validate worktree overrides before even fetching from inherited destinations.
   verify_worktree_policy "$WORKTREE"
-  # Reuse. Never discard work: if a previous agent left changes behind, say so and
-  # let the caller decide rather than resetting over them.
-  if [ -n "$(git -C "$WORKTREE" status --porcelain 2>/dev/null)" ]; then
-    echo "$WORKTREE"
-    die "worktree ${WORKTREE} has uncommitted changes — inspect it before reusing" 4
-  fi
+  # Reuse. Never discard work: if a previous agent left changes or an unsent fix behind,
+  # say so and let the caller decide rather than resetting over them.
+  refuse_to_lose_work
   git -C "$WORKTREE" fetch --quiet origin "$BRANCH" || die "fetch failed in worktree" 3
   git -C "$WORKTREE" checkout --quiet -B "$LOCAL_BRANCH" "origin/${BRANCH}" ||
     die "could not point ${LOCAL_BRANCH} at origin/${BRANCH}" 3
   note "reused ${WORKTREE}"
 else
-  rm -rf "$WORKTREE"
+  # The folder can be gone while its branch still holds an unsent fix; -B would reset it.
+  refuse_to_lose_work
   git -C "$CLONE" worktree prune
   git -C "$CLONE" worktree add --quiet -B "$LOCAL_BRANCH" "$WORKTREE" "origin/${BRANCH}" ||
     die "could not create worktree for ${REPO}#${PR_NUMBER}" 3
@@ -403,5 +509,10 @@ else
 fi
 
 verify_worktree_policy "$WORKTREE"
+
+# Without this, an author force-pushing their own PR would make commits that came from
+# GitHub look like ours. Failing to record it only costs a needless exit 4 later.
+git -C "$CLONE" update-ref "${PR_REFS}/start" "refs/heads/${LOCAL_BRANCH}" ||
+  note "could not record the starting commit for ${LOCAL_BRANCH}"
 
 echo "$WORKTREE"

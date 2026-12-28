@@ -355,7 +355,8 @@ To start a second run while one is in flight:
 checkout, so it is never inside the repo where gates and globs would see it, and never
 inside `.claude/worktrees/`, which the harness manages). Phase 2 Step 7 then cuts the run
 branch there exactly as it always has. `remove` refuses while that worktree still has a
-state file, since removing it would strand the run's only resume handle.
+state file, since removing it would strand the run's only resume handle, and while it
+holds uncommitted changes or commits that are on no branch.
 
 **Two things the operator must do, which the script cannot do for them:**
 

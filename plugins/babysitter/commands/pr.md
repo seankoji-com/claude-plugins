@@ -139,8 +139,24 @@ auto-merge turned on.
 ${CLAUDE_PLUGIN_ROOT}/scripts/pr-workspace.sh --repo <owner/repo> --pr <N> --branch <head_ref>
 ```
 
-The path is the last line of stdout. Exit 4 means a previous run left uncommitted
-changes there — report the path and stop rather than dispatching over them.
+The path is the last line of stdout.
+
+**Exit 4 means work there exists nowhere else**: uncommitted changes, or a finished fix
+that was never pushed (a failed review gate or push leaves exactly that). Stop
+rather than dispatching over it.
+
+On exit 4, relay the path and what the script listed, and ask whether to send it, keep it
+or throw it away. Never add `--discard`, reset the worktree or delete it without that
+answer.
+
+To send it, work in the worktree, and stop and report instead if any step does not hold:
+
+1. `git status` shows no unfinished merge or rebase. Then commit any loose files.
+2. `git fetch origin`, then `git log HEAD --not origin/<head_ref> origin/<base_ref>` lists
+   exactly the commits the user agreed to. An extra one may be a commit the author removed.
+3. `${CLAUDE_PLUGIN_ROOT}/scripts/ocr-gate.sh --base <base_ref>` passes.
+4. `git push origin HEAD:<head_ref>` is accepted. If GitHub rejects it, the branch has
+   changed: report the exact error. Do not merge or force to get past it.
 
 **Do not pass `isolation: "worktree"` to the Agent tool** — that isolates the repository
 this session was launched in, which is not necessarily this PR's repository.
@@ -230,7 +246,8 @@ or on a repeated `ERROR`.
 2. Report the outcome: merged, closed, or still open with what remains blocking it.
 3. If the PR merged or closed, clean up:
    `${CLAUDE_PLUGIN_ROOT}/scripts/pr-workspace.sh --repo <owner/repo> --pr <N> --remove`
-   Leave the worktree in place if it is still open — the next run reuses it.
+   Exit 4 here means the same as in Step 4: it still holds unsent work. Report that and
+   leave it. Leave the worktree in place if the PR is still open — the next run reuses it.
 4. Distil the run into `learnings.md` — see *Distilling the run into learnings* below.
 5. Append one audit line:
 

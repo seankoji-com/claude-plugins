@@ -324,7 +324,8 @@ needed one.)
 `new` creates a detached worktree at `<repo>.imps/<name>`, beside the main checkout — not
 inside the repo (where gates and globs would see it) and not inside `.claude/worktrees/`
 (which Claude Code manages). `remove` refuses while that worktree still has a state file,
-since that file is the run's only resume handle.
+since that file is the run's only resume handle, and while it holds uncommitted changes or
+commits that are on no branch.
 
 Two steps are yours, not the script's:
 

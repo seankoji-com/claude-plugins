@@ -219,9 +219,13 @@ config scopes and an empty value is what clears the inherited ones. Without it, 
 does not exist in an agent's environment. It is scoped to this plugin's own clones under
 `~/.claude/babysitter/repos/` and never touches your own checkouts.
 
-A worktree with uncommitted changes from a previous run is never reset over; the script
-exits 4 and tells you where to look. Worktrees are kept after a run as a warm cache, and
-removed with `pr-workspace.sh --repo <r> --pr <n> --remove`.
+A worktree holding uncommitted changes, or commits that never reached GitHub, is never
+reset over or removed. The script exits 4, lists the files and commits and says where they are;
+that pull request is skipped until you send the work or drop it. Worktrees are kept after
+a run as a warm cache, and removed with `pr-workspace.sh --repo <r> --pr <n> --remove`.
+Add `--discard` to delete unsent work too. That cannot be undone. Files Git ignores are
+not counted as work, so keep nothing you need in them. It can also stop on a fix GitHub
+once had, if the author rewrote the pull request and its branch has since been deleted.
 
 Override the root with `BABYSITTER_HOME`.
 
@@ -271,7 +275,7 @@ notes are usually the ones that should become plugin changes rather than run-tim
 | --- | --- |
 | `list-prs.sh` | The only GitHub reader. `--org X`, `--repo X`, or `--repo X --pr N`. One GraphQL call (retried twice on failure — an org-wide query draws a 504 often enough to be routine), one JSON object per line, open PRs only. Exit 2 bad arguments, 3 query failed. Warns on stderr when a sweep is truncated by `--limit` (GitHub caps a search page at 100 and it does not paginate). |
 | `pr-events.sh` | Monitor event stream. Forwards unknown flags to `list-prs.sh` so the watch and the sweep can never disagree about scope. |
-| `pr-workspace.sh` | Cache clone + per-PR worktree. Also makes the clone pushable on every run: `origin` forced to HTTPS, credential helper pinned to `gh`, `push.default=nothing`. Prints the path on stdout, progress on stderr. Exit 3 git failure, 4 dirty worktree left alone. |
+| `pr-workspace.sh` | Cache clone + per-PR worktree. Also makes the clone pushable on every run: `origin` forced to HTTPS, credential helper pinned to `gh`, `push.default=nothing`. Prints the path on stdout, progress on stderr. Exit 3 git failure, 4 uncommitted or unsent work left alone. |
 | `ocr-gate.sh` | Pre-push review, with a no-LLM `ocr delegate` fallback. Prints one summary line. Exit 0 clean/skipped, 1 findings, 2 could not review (or the review was incomplete) and could not be delegated, or skipped under `BABYSITTER_REVIEW_REQUIRED=1`, 3 delegated to the agent. |
 | `merge-pr.sh` | Updates a behind branch and merges with the checked head SHA. Requires complete review state and explicitly resolved threads; a `[babysitter]` comment never resolves a thread. Stops on head changes and unknown API outcomes. Explicit `--resolve-thread ID --verified-head SHA` resolves one verified thread after checking ownership/head, without merging. Eligible blockers may arm GitHub auto-merge with a head precondition at arming time; unresolved/truncated review state and head changes do not. Use `--no-auto` for a flow that must not arm future merges; it rejects an already-armed request. GitHub auto-merge can follow future eligible commits. Exit 0 merged or explicitly resolved, 2 bad arguments, 3 query/transport failed, 4 blocked. |
 | `audit-log.sh` | Shared appender for `~/.claude/audit.jsonl`; identical in every plugin that bundles it. |
